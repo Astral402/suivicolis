@@ -1,0 +1,54 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Inscription client — Suivicolis</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>📦 Créer un compte client</h1><div class="liens"><a href="index.html">Accueil</a></div></header>
+<main class="container">
+  <form id="f" class="card grille">
+    <div><label>Nom</label><input id="nom" required maxlength="60"></div>
+    <div><label>Prénom</label><input id="prenom" required maxlength="60"></div>
+    <div><label>Téléphone</label><input id="telephone" required placeholder="077 00 00 00"></div>
+    <div><label>E-mail (facultatif)</label><input id="email" type="email"></div>
+    <div><label>Nom d'utilisateur</label><input id="username" required minlength="3" maxlength="30" autocomplete="username"></div>
+    <div><label>Mot de passe (8 caractères minimum)</label><input id="mdp" type="password" required minlength="8" autocomplete="new-password"></div>
+    <div><label>Adresse / description du lieu</label><input id="adresse" required maxlength="200" placeholder="Ex. Akanda, derrière la pharmacie"></div>
+    <div><label>Quartier / zone</label><input id="quartier" maxlength="100" placeholder="Ex. Akanda"></div>
+    <div class="large">
+      <label>Où habitez-vous ? Cliquez sur la carte pour placer votre position de livraison.</label>
+      <div id="carte" class="carte"></div>
+      <div class="ligne" style="margin-top:8px">
+        <input id="lat" placeholder="Latitude" readonly required><input id="lng" placeholder="Longitude" readonly required>
+        <button type="button" class="sec" id="gps">📍 Ma position actuelle</button>
+      </div>
+    </div>
+    <div class="large"><button>Créer mon compte</button></div>
+    <div id="msg" class="msg large"></div>
+  </form>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="assets/app.js"></script>
+<script>
+const sel = App.selecteur('carte', 'lat', 'lng');
+const msg = document.getElementById('msg');
+document.getElementById('gps').onclick = () => sel.positionActuelle(msg);
+document.getElementById('f').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = id => document.getElementById(id).value.trim();
+  if (!v('lat')) { App.erreur(msg, new Error('Cliquez sur la carte pour indiquer votre position')); return; }
+  try {
+    const rep = await App.api('/api/auth/inscription', { method: 'POST', sansRedirection: true, body: {
+      username: v('username'), motDePasse: document.getElementById('mdp').value, nom: v('nom'), prenom: v('prenom'),
+      telephone: v('telephone'), email: v('email') || null, adresse: v('adresse'), quartier: v('quartier') || null,
+      latitude: parseFloat(v('lat')), longitude: parseFloat(v('lng')) } });
+    App.sauver(rep);
+    location.href = 'client.html';
+  } catch (err) { App.erreur(msg, err); }
+});
+</script>
+</body>
+</html>

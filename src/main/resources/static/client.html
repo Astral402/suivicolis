@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Espace client — Suivicolis</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>📦 Espace client</h1>
+  <div class="liens"><span id="nomUtilisateur"></span><a href="index.html">Accueil</a><button id="quitter">Déconnexion</button></div></header>
+<main class="container">
+  <div class="onglets">
+    <button data-o="colis" class="actif">Mes colis</button>
+    <button data-o="demande">Envoyer un colis</button>
+    <button data-o="demandes">Mes demandes</button>
+    <button data-o="profil">Mon profil</button>
+  </div>
+
+  <section id="o-colis" class="card">
+    <h2>Mes colis</h2>
+    <div class="table-wrap"><table id="tColis"></table></div>
+  </section>
+
+  <section id="o-demande" class="card cache">
+    <h2>Nouvelle demande d'envoi</h2>
+    <p class="petit">Indiquez le colis à expédier et le lieu de livraison. Un agent validera votre demande et vous recevrez un numéro de suivi.</p>
+    <form id="fDemande" class="grille">
+      <div><label>Agence de dépôt</label><select id="dOrigine" required></select></div>
+      <div><label>Agence de destination</label><select id="dDest" required></select></div>
+      <div><label>Poids estimé (kg)</label><input id="dPoids" type="number" step="0.1" min="0.1" max="200" required></div>
+      <div><label>Description du colis</label><input id="dDesc" maxlength="255"></div>
+      <div><label>Nom du destinataire</label><input id="dNom" required maxlength="60"></div>
+      <div><label>Prénom du destinataire</label><input id="dPrenom" required maxlength="60"></div>
+      <div><label>Téléphone du destinataire</label><input id="dTel" required></div>
+      <div><label>Adresse de livraison</label><input id="dAdresse" required maxlength="200"></div>
+      <div class="large"><label>Lieu de livraison : cliquez sur la carte</label><div id="carteDemande" class="carte"></div>
+        <div class="ligne" style="margin-top:8px"><input id="dLat" placeholder="Latitude" readonly><input id="dLng" placeholder="Longitude" readonly></div></div>
+      <div class="large"><button type="button" class="sec" id="voirModes">Voir les modes de transport et les prix</button></div>
+      <div class="large"><label>Mode de transport</label><select id="dMode"><option value="">Automatique (le moins cher)</option></select>
+        <div id="infoMode" class="petit"></div></div>
+      <div class="large ligne"><button>Envoyer ma demande</button></div>
+      <div id="msgDemande" class="msg large"></div>
+    </form>
+  </section>
+
+  <section id="o-demandes" class="card cache">
+    <h2>Mes demandes d'envoi</h2>
+    <div class="table-wrap"><table id="tDemandes"></table></div>
+  </section>
+
+  <section id="o-profil" class="card cache">
+    <h2>Mon profil et ma position</h2>
+    <form id="fProfil" class="grille">
+      <div><label>Nom</label><input id="pNom" required maxlength="60"></div>
+      <div><label>Prénom</label><input id="pPrenom" required maxlength="60"></div>
+      <div><label>Téléphone</label><input id="pTel" required></div>
+      <div><label>E-mail</label><input id="pEmail" type="email"></div>
+      <div><label>Adresse</label><input id="pAdresse" required maxlength="200"></div>
+      <div><label>Quartier</label><input id="pQuartier" maxlength="100"></div>
+      <div class="large"><label>Ma position de livraison (cliquez pour la modifier)</label><div id="carteProfil" class="carte"></div>
+        <div class="ligne" style="margin-top:8px"><input id="pLat" placeholder="Latitude" readonly><input id="pLng" placeholder="Longitude" readonly>
+          <button type="button" class="sec" id="gps">📍 Ma position actuelle</button></div></div>
+      <div class="large"><button>Enregistrer</button></div>
+      <div id="msgProfil" class="msg large"></div>
+    </form>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="assets/app.js"></script>
+<script>
+App.exiger(['CLIENT']);
+const $ = id => document.getElementById(id);
+$('quitter').onclick = App.deconnecter;
+const cartes = {};
+document.querySelectorAll('.onglets button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.onglets button').forEach(x => x.classList.toggle('actif', x === b));
+  ['colis', 'demande', 'demandes', 'profil'].forEach(o => $('o-' + o).classList.toggle('cache', o !== b.dataset.o));
+  if (cartes[b.dataset.o]) setTimeout(() => cartes[b.dataset.o].map.invalidateSize(), 50);
+});
+cartes.demande = App.selecteur('carteDemande', 'dLat', 'dLng');
+cartes.profil = App.selecteur('carteProfil', 'pLat', 'pLng');
+$('gps').onclick = () => cartes.profil.positionActuelle($('msgProfil'));
+
+async function chargerColis() {
+  try {
+    const r = await App.api('/api/client/colis?taille=50');
+    $('tColis').innerHTML = '<tr><th>N° de suivi</th><th>Trajet</th><th>Rôle</th><th>Autre partie</th><th>Statut</th><th>Montant</th><th></th></tr>' +
+      (r.contenu.length ? r.contenu.map(c => '<tr><td>' + App.esc(c.numeroSuivi) + '</td><td>' + App.esc(c.villeOrigine) + ' → ' + App.esc(c.villeDestination) + '<div class="petit">' + App.mode(c.modeTransport) + '</div>' +
+        '</td><td>' + (c.expediteur ? 'Expéditeur' : 'Destinataire') + '</td><td>' + App.esc(c.autrePartie) + '</td><td>' + App.badge(c.statut) +
+        (c.incident ? '<div class="petit">⚠️ ' + App.esc(c.incident) + '</div>' : '') + '</td><td>' + App.fcfa(c.montant) +
+        '</td><td><a class="btn" href="suivi.html?numero=' + encodeURIComponent(c.numeroSuivi) + '">Suivre</a></td></tr>').join('')
+        : '<tr><td colspan="7">Aucun colis pour le moment.</td></tr>');
+  } catch (e) { $('tColis').innerHTML = '<tr><td>' + App.esc(e.message) + '</td></tr>'; }
+}
+async function chargerDemandes() {
+  try {
+    const r = await App.api('/api/client/demandes');
+    $('tDemandes').innerHTML = '<tr><th>Date</th><th>Trajet</th><th>Destinataire</th><th>Poids</th><th>Prix estimé</th><th>Statut</th><th>Suite</th></tr>' +
+      (r.length ? r.map(d => '<tr><td>' + App.date(d.dateCreation) + '</td><td>' + App.esc(d.agenceOrigine.ville) + ' → ' + App.esc(d.agenceDestination.ville) + '<div class="petit">' + App.mode(d.modeTransport) + '</div>' +
+        '</td><td>' + App.esc(d.destinatairePrenom + ' ' + d.destinataireNom) + '</td><td>' + d.poidsEstime + ' kg</td><td>' + App.fcfa(d.montantEstime) +
+        '</td><td>' + App.badge(d.statut) + '</td><td>' + (d.colis ? '<a href="suivi.html?numero=' + encodeURIComponent(d.colis.numeroSuivi) + '">' + App.esc(d.colis.numeroSuivi) + '</a>'
+          : App.esc(d.motifRefus || 'En attente de validation')) + '</td></tr>').join('')
+        : '<tr><td colspan="7">Aucune demande.</td></tr>');
+  } catch (e) { $('tDemandes').innerHTML = '<tr><td>' + App.esc(e.message) + '</td></tr>'; }
+}
+async function chargerProfil() {
+  try {
+    const p = await App.api('/api/client/profil');
+    $('pNom').value = p.nom; $('pPrenom').value = p.prenom; $('pTel').value = p.telephone; $('pEmail').value = p.email || '';
+    $('pAdresse').value = p.adresse || ''; $('pQuartier').value = p.quartier || '';
+    if (p.latitude !== null && p.longitude !== null) cartes.profil.poser(p.latitude, p.longitude, true);
+  } catch (e) { App.erreur($('msgProfil'), e); }
+}
+async function chargerAgences() {
+  const agences = await App.api('/api/agences');
+  const opts = agences.map(a => '<option value="' + a.id + '">' + App.esc(a.ville) + ' — ' + App.esc(a.nom) + '</option>').join('');
+  $('dOrigine').innerHTML = opts; $('dDest').innerHTML = opts;
+  if (agences.length > 1) $('dDest').selectedIndex = 1;
+}
+$('fProfil').addEventListener('submit', async e => {
+  e.preventDefault();
+  try {
+    await App.api('/api/client/profil', { method: 'PUT', body: { nom: $('pNom').value.trim(), prenom: $('pPrenom').value.trim(), telephone: $('pTel').value.trim(),
+      email: $('pEmail').value.trim() || null, adresse: $('pAdresse').value.trim(), quartier: $('pQuartier').value.trim() || null,
+      latitude: parseFloat($('pLat').value), longitude: parseFloat($('pLng').value) } });
+    App.succes($('msgProfil'), 'Profil enregistré.');
+  } catch (err) { App.erreur($('msgProfil'), err); }
+});
+function resetModes() { $('dMode').innerHTML = '<option value="">Automatique (le moins cher)</option>'; $('infoMode').textContent = ''; }
+['dOrigine', 'dDest', 'dPoids'].forEach(id => $(id).addEventListener('change', resetModes));
+$('voirModes').onclick = async () => {
+  try {
+    const r = await App.api('/api/tarifs/modes?origineId=' + $('dOrigine').value + '&destinationId=' + $('dDest').value + '&poids=' + $('dPoids').value);
+    $('dMode').innerHTML = r.map(o => '<option value="' + o.mode + '"' + (o.moinsCher ? ' selected' : '') + '>' + App.mode(o.mode) + ' — ' +
+      App.fcfa(o.montant) + (o.dureeEstimeeMinutes !== null ? ' — environ ' + App.duree(o.dureeEstimeeMinutes) : '') + '</option>').join('');
+    $('infoMode').textContent = r.length === 1 && r[0].mode === 'SCOOTER' ? 'Même ville : la livraison se fait automatiquement en scooter.'
+      : r.length === 1 ? 'Un seul mode de transport est possible pour ce trajet.' : 'Plus le mode est rapide, plus il est cher. Choisissez celui qui vous convient.';
+  } catch (e) { App.erreur($('msgDemande'), e); }
+};
+$('fDemande').addEventListener('submit', async e => {
+  e.preventDefault();
+  if (!$('dLat').value) { App.erreur($('msgDemande'), new Error('Cliquez sur la carte pour choisir le lieu de livraison')); return; }
+  try {
+    await App.api('/api/client/demandes', { method: 'POST', body: {
+      agenceOrigineId: +$('dOrigine').value, agenceDestinationId: +$('dDest').value,
+      destinataireNom: $('dNom').value.trim(), destinatairePrenom: $('dPrenom').value.trim(), destinataireTelephone: $('dTel').value.trim(),
+      destinataireAdresse: $('dAdresse').value.trim(), destinataireLatitude: parseFloat($('dLat').value), destinataireLongitude: parseFloat($('dLng').value),
+      poidsEstime: parseFloat($('dPoids').value), description: $('dDesc').value.trim() || null, modeTransport: $('dMode').value || null } });
+    App.succes($('msgDemande'), 'Demande envoyée. Un agent va la valider : retrouvez-la dans « Mes demandes ».');
+    $('fDemande').reset(); resetModes();
+    chargerDemandes();
+  } catch (err) { App.erreur($('msgDemande'), err); }
+});
+chargerColis(); chargerDemandes(); chargerProfil(); chargerAgences().catch(e => App.erreur($('msgDemande'), e));
+</script>
+</body>
+</html>

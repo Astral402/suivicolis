@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Espace livreur — Suivicolis</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>🛵 Espace livreur</h1>
+  <div class="liens"><span id="nomUtilisateur"></span><a href="index.html">Accueil</a><button id="quitter">Déconnexion</button></div></header>
+<main class="container">
+  <section class="card">
+    <h2>Mes colis</h2>
+    <div class="table-wrap"><table id="tColis"></table></div>
+  </section>
+
+  <section class="card cache" id="detail">
+    <h2 id="titre"></h2>
+    <p id="infos" class="petit"></p>
+    <div id="msg" class="msg"></div>
+
+    <h3>1. Itinéraire</h3>
+    <p class="petit">Entre deux villes, le trajet suit le mode choisi (bateau ou avion : ligne directe sur l'eau ou dans les airs). En ville et sur route, l'itinéraire est calculé par le service OSRM à partir des coordonnées de départ et d'arrivée.</p>
+    <div class="ligne"><button id="btnItineraire" class="sec">🧭 Itinéraire depuis ma position GPS</button><button id="btnEtape" class="sec">🗺️ Itinéraire de l'étape</button></div>
+    <div id="itineraire" class="petit" style="margin:8px 0"></div>
+    <div id="carteLivreur" class="carte grande"></div>
+
+    <h3 style="margin-top:18px">2. Position du livreur (visible par le client)</h3>
+    <div class="ligne">
+      <button id="btnVerif" class="sec">Vérifier le GPS</button>
+      <button id="btnGps">📡 Suivi en direct (GPS réel)</button>
+      <select id="duree" style="width:auto"><option value="30">Simulation 30 s</option><option value="60" selected>Simulation 1 min</option><option value="120">Simulation 2 min</option></select>
+      <button id="btnSim" class="sec">▶ Simuler le trajet</button>
+      <button class="danger" id="btnStop" disabled>■ Arrêter</button>
+    </div>
+    <div class="petit" id="etatGps" style="margin-top:6px"></div>
+    <div class="petit" id="progression"></div>
+
+    <h3 style="margin-top:18px">3. Signaler un imprévu</h3>
+    <div class="ligne">
+      <select id="motif" style="width:auto">
+        <option>Embouteillage</option><option>Panne du véhicule</option><option>Pluie forte</option>
+        <option>Mer agitée</option><option>Retard de vol</option><option>Adresse introuvable</option><option>Client absent</option><option>Autre imprévu</option>
+      </select>
+      <input id="retard" type="number" min="0" max="480" value="15" style="width:110px" title="Retard estimé (minutes)">
+      <span class="petit">minutes de retard</span>
+      <button class="sec" id="btnIncident">Signaler</button>
+    </div>
+
+    <h3 style="margin-top:18px">4. Statut du colis</h3>
+    <div class="ligne"><button id="btnStatut"></button><a id="lienSuivi" class="btn sec" target="_blank" rel="noopener">Ouvrir la carte de suivi (client)</a></div>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="assets/app.js"></script>
+<script>
+App.exiger(['LIVREUR']);
+const $ = id => document.getElementById(id);
+$('quitter').onclick = App.deconnecter;
+const SUIVANT = { ENREGISTRE: 'EN_TRANSIT', EN_TRANSIT: 'ARRIVE', ARRIVE: 'LIVRE' };
+let colisListe = [], courant = null, simulation = null, veille = null, dernierEnvoi = 0, dernierTrace = 0;
+let map = null, couches = null, marqueurMoi = null, cercle = null;
+
+function initCarte() {
+  if (map) return;
+  map = App.carte('carteLivreur');
+  couches = L.layerGroup().addTo(map);
+}
+const pt = (o, libelle) => (o && o.latitude !== null && o.latitude !== undefined && o.longitude !== null && o.longitude !== undefined)
+  ? { latitude: o.latitude, longitude: o.longitude, libelle } : null;
+
+/** Etape en cours : entre deux agences (mode choisi) ou livraison finale / locale en scooter. */
+function etape(c) {
+  const local = c.agenceOrigine.id === c.agenceDestination.id;
+  const traversee = !local && (c.statut === 'ENREGISTRE' || c.statut === 'EN_TRANSIT');
+  const aOrigine = pt(c.agenceOrigine, 'Agence de ' + c.agenceOrigine.ville);
+  const aDest = pt(c.agenceDestination, 'Agence de ' + c.agenceDestination.ville);
+  const client = pt(c.destinataire, 'Lieu de livraison') || aDest;
+  return {
+    dep: traversee || local ? aOrigine : aDest,
+    arr: traversee ? aDest : client,
+    vehicule: traversee ? (c.modeTransport || 'ROUTE') : 'SCOOTER',
+    traversee
+  };
+}
+const parRoute = v => v === 'SCOOTER' || v === 'ROUTE';
+
+/** Trace l'itineraire : OSRM (route) ou ligne directe (mer, air), ajuste le zoom sur tout le trajet. */
+async function tracer(depart) {
+  const e = etape(courant), d = depart || e.dep;
+  if (!d || !e.arr) { App.erreur($('msg'), new Error("Coordonnées GPS manquantes pour l'agence ou le destinataire (voir la supervision)")); return null; }
+  initCarte(); couches.clearLayers();
+  L.marker([e.arr.latitude, e.arr.longitude], { icon: App.icone('📍') }).bindTooltip(e.arr.libelle).addTo(couches);
+  L.marker([d.latitude, d.longitude], { icon: App.icone(depart ? '🧍' : '🏢') }).bindTooltip(depart ? 'Ma position' : d.libelle).addTo(couches);
+  $('itineraire').textContent = "Calcul de l'itinéraire…";
+  const route = parRoute(e.vehicule) ? await App.itineraire(d, e.arr) : null;
+  let coords;
+  if (route) {
+    coords = route.coords;
+    L.polyline(coords, { color: '#1d4ed8', weight: 5 }).addTo(couches);
+    $('itineraire').textContent = 'Itinéraire par la route (OSRM) : ' + route.distanceKm.toFixed(1) + ' km — environ ' + App.duree(Math.round(route.dureeMin)) + ' (' + App.mode(e.vehicule) + ')';
+  } else {
+    coords = [[d.latitude, d.longitude], [e.arr.latitude, e.arr.longitude]];
+    L.polyline(coords, { color: '#1d4ed8', weight: 4, dashArray: '8 8' }).addTo(couches);
+    const km = App.distanceKm(d, e.arr);
+    $('itineraire').textContent = parRoute(e.vehicule)
+      ? 'Itinéraire routier indisponible (service OSRM injoignable) : ligne directe de ' + km.toFixed(1) + ' km.'
+      : 'Trajet ' + App.mode(e.vehicule) + ' (ligne directe) : ' + km.toFixed(1) + ' km.';
+  }
+  map.fitBounds(coords, { padding: [40, 40] });
+  setTimeout(() => map.invalidateSize(), 50);
+  return { coords, e };
+}
+function afficherMoi(lat, lng, precision) {
+  initCarte();
+  const ic = App.icone(App.MODES[etape(courant).vehicule].emoji);
+  if (marqueurMoi) marqueurMoi.setLatLng([lat, lng]); else marqueurMoi = L.marker([lat, lng], { icon: ic }).addTo(map);
+  if (precision) {
+    if (cercle) { cercle.setLatLng([lat, lng]); cercle.setRadius(precision); }
+    else cercle = L.circle([lat, lng], { radius: precision, color: '#15803d', weight: 1, fillOpacity: 0.1 }).addTo(map);
+  }
+}
+function retirerMoi() {
+  if (marqueurMoi) { map.removeLayer(marqueurMoi); marqueurMoi = null; }
+  if (cercle) { map.removeLayer(cercle); cercle = null; }
+}
+
+async function charger() {
+  try {
+    const r = await App.api('/api/colis/mes-colis?taille=50');
+    colisListe = r.contenu;
+    $('tColis').innerHTML = '<tr><th>N° de suivi</th><th>Trajet</th><th>Destinataire</th><th>Statut</th><th></th></tr>' +
+      (colisListe.length ? colisListe.map((c, i) => '<tr><td>' + App.esc(c.numeroSuivi) + '</td><td>' + App.esc(c.agenceOrigine.ville) + ' → ' + App.esc(c.agenceDestination.ville) +
+        '<div class="petit">' + App.mode(c.modeTransport) + '</div></td><td>' + App.esc(c.destinataire.prenom + ' ' + c.destinataire.nom) + '</td><td>' + App.badge(c.statut) +
+        '</td><td><button data-i="' + i + '">Ouvrir</button></td></tr>').join('') : '<tr><td colspan="5">Aucun colis affecté.</td></tr>');
+    document.querySelectorAll('#tColis button').forEach(b => b.onclick = () => ouvrir(colisListe[+b.dataset.i]));
+    if (courant) { const maj = colisListe.find(c => c.id === courant.id); if (maj) ouvrir(maj, true); }
+  } catch (e) { $('tColis').innerHTML = '<tr><td>' + App.esc(e.message) + '</td></tr>'; }
+}
+function ouvrir(c, garderMessage) {
+  const nouveau = !courant || courant.id !== c.id;
+  if (nouveau) { arreter(); retirerMoi(); }
+  courant = c;
+  $('detail').classList.remove('cache');
+  if (!garderMessage) $('msg').className = 'msg';
+  $('titre').textContent = 'Colis ' + c.numeroSuivi;
+  $('infos').textContent = c.destinataire.prenom + ' ' + c.destinataire.nom + ' — ' + (c.destinataire.adresse || '') + ' — statut : ' + c.statut +
+    ' — transport : ' + App.mode(c.modeTransport) + (c.incident ? ' — imprévu : ' + c.incident + ' (+' + c.retardMinutes + ' min)' : '');
+  $('lienSuivi').href = 'suivi.html?numero=' + encodeURIComponent(c.numeroSuivi);
+  const s = SUIVANT[c.statut];
+  $('btnStatut').disabled = !s;
+  $('btnStatut').textContent = s ? 'Passer à : ' + s.replace('_', ' ') : 'Colis livré (verrouillé)';
+  $('btnSim').disabled = $('btnGps').disabled = $('btnIncident').disabled = $('btnItineraire').disabled = c.statut === 'LIVRE';
+  if (nouveau || !garderMessage) tracer();
+}
+async function envoyer(lat, lng) {
+  await App.api('/api/livreurs/ma-position', { method: 'POST', body: { latitude: lat, longitude: lng } });
+}
+function arreter() {
+  if (simulation) { clearInterval(simulation); simulation = null; }
+  if (veille !== null) { navigator.geolocation.clearWatch(veille); veille = null; }
+  $('btnStop').disabled = true; $('progression').textContent = ''; $('etatGps').textContent = '';
+}
+$('btnStop').onclick = arreter;
+
+$('btnVerif').onclick = async () => {
+  const v = await App.verifierGps();
+  if (v.ok) { App.succes($('msg'), 'GPS utilisable : ' + v.etat + '.'); } else { App.erreur($('msg'), new Error(v.message)); }
+};
+$('btnEtape').onclick = () => tracer();
+/** Comme dans l'application mobile : position GPS de depart + destination -> itineraire OSRM, trace et zoom. */
+$('btnItineraire').onclick = async () => {
+  const v = await App.verifierGps();
+  if (!v.ok) { App.erreur($('msg'), new Error(v.message)); return; }
+  try {
+    $('etatGps').textContent = 'Recherche de votre position (haute précision)…';
+    const p = await App.positionUnique();
+    $('etatGps').textContent = 'Position trouvée — précision ± ' + Math.round(p.coords.accuracy) + ' m';
+    afficherMoi(p.coords.latitude, p.coords.longitude, p.coords.accuracy);
+    await tracer({ latitude: p.coords.latitude, longitude: p.coords.longitude });
+  } catch (e) { $('etatGps').textContent = ''; App.erreur($('msg'), e); }
+};
+
+/** Simulation : un point suit le trace (route OSRM ou ligne directe) et envoie sa position a l'API. */
+$('btnSim').onclick = async () => {
+  arreter();
+  const t = await tracer(); if (!t) return;
+  const cum = App.cumuler(t.coords), pas = 2, n = Math.max(2, Math.round(parseInt($('duree').value, 10) / pas));
+  let i = 0;
+  $('btnStop').disabled = false;
+  const tick = async () => {
+    const f = Math.min(1, i / n), p = App.pointSur(t.coords, cum, f);
+    afficherMoi(p[0], p[1], null);
+    try { await envoyer(p[0], p[1]); $('progression').textContent = 'Simulation (' + App.mode(t.e.vehicule) + ') : ' + Math.round(f * 100) + ' %'; }
+    catch (e) { arreter(); App.erreur($('msg'), e); return; }
+    if (i >= n) { arreter(); $('progression').textContent = 'Arrivé à destination (simulation terminée)'; }
+    i++;
+  };
+  tick(); simulation = setInterval(tick, pas * 1000);
+};
+
+/** GPS reel en continu : la position est envoyee toutes les 3 s, l'itineraire est recalcule toutes les 20 s. */
+$('btnGps').onclick = async () => {
+  const v = await App.verifierGps();
+  if (!v.ok) { App.erreur($('msg'), new Error(v.message)); return; }
+  arreter(); $('btnStop').disabled = false;
+  $('etatGps').textContent = 'Demande de position… (acceptez l\'autorisation si le navigateur la demande)';
+  dernierTrace = 0;
+  veille = App.suivreGps(async pos => {
+    const { latitude, longitude, accuracy } = pos.coords;
+    afficherMoi(latitude, longitude, accuracy);
+    $('etatGps').textContent = 'GPS actif — précision ± ' + Math.round(accuracy) + ' m';
+    if (Date.now() - dernierTrace > 20000) { dernierTrace = Date.now(); tracer({ latitude, longitude }); }
+    if (Date.now() - dernierEnvoi >= 3000) {
+      dernierEnvoi = Date.now();
+      try { await envoyer(latitude, longitude); $('progression').textContent = 'Position envoyée à ' + new Date().toLocaleTimeString('fr-FR'); }
+      catch (e) { App.erreur($('msg'), e); }
+    }
+  }, err => { arreter(); App.erreur($('msg'), err); });
+};
+
+$('btnIncident').onclick = async () => {
+  try {
+    await App.api('/api/colis/' + courant.id + '/incident', { method: 'PATCH', body: { motif: $('motif').value, retardMinutes: parseInt($('retard').value || '0', 10) } });
+    App.succes($('msg'), 'Imprévu enregistré : le client voit le nouveau délai.'); charger();
+  } catch (e) { App.erreur($('msg'), e); }
+};
+$('btnStatut').onclick = async () => {
+  const s = SUIVANT[courant.statut]; if (!s) return;
+  const body = { statut: s };
+  if (s === 'LIVRE') {
+    const nom = prompt('Nom de la personne qui réceptionne le colis :');
+    if (!nom) return;
+    body.nomReceptionnaire = nom;
+  }
+  try {
+    await App.api('/api/colis/' + courant.id + '/statut', { method: 'PATCH', body });
+    if (s === 'LIVRE') arreter();
+    App.succes($('msg'), 'Statut mis à jour : ' + s); charger();
+  } catch (e) { App.erreur($('msg'), e); }
+};
+charger();
+</script>
+</body>
+</html>

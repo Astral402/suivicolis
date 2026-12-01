@@ -1,0 +1,120 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Espace agent — Suivicolis</title>
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>🏢 Espace agent / administrateur</h1>
+  <div class="liens"><span id="nomUtilisateur"></span><a href="admin.html" id="lienAdmin" class="cache">Supervision</a><a href="index.html">Accueil</a><button id="quitter">Déconnexion</button></div></header>
+<main class="container">
+  <div class="onglets">
+    <button data-o="demandes" class="actif">Demandes d'envoi</button>
+    <button data-o="colis">Colis</button>
+    <button data-o="bord">Tableau de bord</button>
+  </div>
+  <div id="msg" class="msg"></div>
+
+  <section id="o-demandes" class="card">
+    <h2>Demandes d'envoi des clients</h2>
+    <div class="ligne"><label>Filtre</label>
+      <select id="fDem" style="width:auto"><option value="EN_ATTENTE">En attente</option><option value="">Toutes</option><option value="ACCEPTEE">Acceptées</option><option value="REFUSEE">Refusées</option></select></div>
+    <div class="table-wrap"><table id="tDemandes"></table></div>
+  </section>
+
+  <section id="o-colis" class="card cache">
+    <h2>Colis</h2>
+    <div class="ligne"><input id="q" placeholder="Rechercher (n° de suivi, nom)"><select id="fStat" style="width:auto">
+      <option value="">Tous les statuts</option><option>ENREGISTRE</option><option>EN_TRANSIT</option><option>ARRIVE</option><option>LIVRE</option></select>
+      <button id="btnQ">Rechercher</button></div>
+    <div class="table-wrap"><table id="tColis"></table></div>
+    <p class="petit">L'enregistrement au guichet, les clients, tarifs et agences se gèrent aussi via l'API (collection Postman).</p>
+  </section>
+
+  <section id="o-bord" class="card cache">
+    <h2>Tableau de bord</h2>
+    <div class="stats" id="stats"></div>
+    <h3 style="margin-top:16px">Délai moyen de livraison par destination</h3>
+    <div id="delais" class="petit"></div>
+  </section>
+</main>
+<script src="assets/app.js"></script>
+<script>
+const utilisateur = App.exiger(['AGENT', 'ADMIN']);
+if (utilisateur && utilisateur.role === 'ADMIN') document.getElementById('lienAdmin').classList.remove('cache');
+const $ = id => document.getElementById(id);
+$('quitter').onclick = App.deconnecter;
+let livreurs = [];
+document.querySelectorAll('.onglets button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('.onglets button').forEach(x => x.classList.toggle('actif', x === b));
+  ['demandes', 'colis', 'bord'].forEach(o => $('o-' + o).classList.toggle('cache', o !== b.dataset.o));
+  if (b.dataset.o === 'bord') chargerBord(); if (b.dataset.o === 'colis') chargerColis(); if (b.dataset.o === 'demandes') chargerDemandes();
+});
+const ok = t => App.succes($('msg'), t), ko = e => App.erreur($('msg'), e);
+
+async function chargerDemandes() {
+  try {
+    const st = $('fDem').value;
+    const r = await App.api('/api/demandes?taille=50' + (st ? '&statut=' + st : ''));
+    $('tDemandes').innerHTML = '<tr><th>Date</th><th>Client</th><th>Trajet</th><th>Destinataire</th><th>Poids</th><th>Prix</th><th>Statut</th><th></th></tr>' +
+      (r.contenu.length ? r.contenu.map(d => '<tr><td>' + App.date(d.dateCreation) + '</td><td>' + App.esc(d.client.prenom + ' ' + d.client.nom) + '<div class="petit">' + App.esc(d.client.telephone) + '</div></td><td>' +
+        App.esc(d.agenceOrigine.ville) + ' → ' + App.esc(d.agenceDestination.ville) + '<div class="petit">' + App.mode(d.modeTransport) + '</div></td><td>' + App.esc(d.destinatairePrenom + ' ' + d.destinataireNom) +
+        '<div class="petit">' + App.esc(d.destinataireTelephone) + ' — ' + App.esc(d.destinataireAdresse) + '</div></td><td>' + d.poidsEstime + ' kg</td><td>' + App.fcfa(d.montantEstime) +
+        '</td><td>' + App.badge(d.statut) + (d.colis ? '<div class="petit">' + App.esc(d.colis.numeroSuivi) + '</div>' : '') + (d.motifRefus ? '<div class="petit">' + App.esc(d.motifRefus) + '</div>' : '') + '</td><td>' +
+        (d.statut === 'EN_ATTENTE' ? '<button class="ok" data-a="' + d.id + '" data-p="' + d.poidsEstime + '">Accepter</button> <button class="danger" data-r="' + d.id + '">Refuser</button>' : '') +
+        '</td></tr>').join('') : '<tr><td colspan="8">Aucune demande.</td></tr>');
+    document.querySelectorAll('[data-a]').forEach(b => b.onclick = async () => {
+      const p = prompt('Poids réel du colis en kg (modifiez si besoin) :', b.dataset.p); if (p === null) return;
+      try { const d = await App.api('/api/demandes/' + b.dataset.a + '/accepter', { method: 'POST', body: { poidsReel: parseFloat(p) || null } });
+        ok('Demande acceptée. Numéro de suivi : ' + d.colis.numeroSuivi); chargerDemandes(); } catch (e) { ko(e); }
+    });
+    document.querySelectorAll('[data-r]').forEach(b => b.onclick = async () => {
+      const m = prompt('Motif du refus :'); if (!m) return;
+      try { await App.api('/api/demandes/' + b.dataset.r + '/refuser', { method: 'POST', body: { motif: m } }); ok('Demande refusée.'); chargerDemandes(); } catch (e) { ko(e); }
+    });
+  } catch (e) { ko(e); }
+}
+async function chargerColis() {
+  try {
+    if (!livreurs.length) livreurs = await App.api('/api/livreurs');
+    const st = $('fStat').value, q = $('q').value.trim();
+    const r = await App.api('/api/colis?taille=30&tri=dateEnregistrement&sens=desc' + (st ? '&statut=' + st : '') + (q ? '&q=' + encodeURIComponent(q) : ''));
+    const SUIVANT = { ENREGISTRE: 'EN_TRANSIT', EN_TRANSIT: 'ARRIVE', ARRIVE: 'LIVRE' };
+    $('tColis').innerHTML = '<tr><th>N° de suivi</th><th>Trajet</th><th>Expéditeur → destinataire</th><th>Statut</th><th>Livreur</th><th>Actions</th></tr>' +
+      r.contenu.map(c => {
+        const opts = '<option value="">— choisir —</option>' + livreurs.map(l => '<option value="' + l.id + '"' + (c.livreur && c.livreur.id === l.id ? ' selected' : '') + '>' + App.esc(l.matricule + ' ' + l.nom) + '</option>').join('');
+        const s = SUIVANT[c.statut];
+        return '<tr><td>' + App.esc(c.numeroSuivi) + '</td><td>' + App.esc(c.agenceOrigine.ville) + ' → ' + App.esc(c.agenceDestination.ville) + '<div class="petit">' + App.mode(c.modeTransport) + '</div></td><td>' +
+          App.esc(c.expediteur.nom) + ' → ' + App.esc(c.destinataire.nom) + '</td><td>' + App.badge(c.statut) + (c.incident ? '<div class="petit">⚠️ ' + App.esc(c.incident) + '</div>' : '') + '</td><td>' +
+          (c.statut === 'LIVRE' ? App.esc(c.livreur ? c.livreur.nom : '') : '<select data-l="' + c.id + '">' + opts + '</select>') + '</td><td class="ligne">' +
+          (s ? '<button data-s="' + c.id + '" data-n="' + s + '">→ ' + s.replace('_', ' ') + '</button>' : '') +
+          '<a class="btn sec" href="suivi.html?numero=' + encodeURIComponent(c.numeroSuivi) + '">Carte</a></td></tr>';
+      }).join('');
+    document.querySelectorAll('[data-l]').forEach(s => s.onchange = async () => {
+      if (!s.value) return;
+      try { await App.api('/api/colis/' + s.dataset.l + '/livreur', { method: 'PATCH', body: { livreurId: +s.value } }); ok('Livreur affecté.'); } catch (e) { ko(e); chargerColis(); }
+    });
+    document.querySelectorAll('[data-s]').forEach(b => b.onclick = async () => {
+      const body = { statut: b.dataset.n };
+      if (b.dataset.n === 'LIVRE') { const nom = prompt('Nom de la personne qui réceptionne :'); if (!nom) return; body.nomReceptionnaire = nom; }
+      try { await App.api('/api/colis/' + b.dataset.s + '/statut', { method: 'PATCH', body }); ok('Statut mis à jour.'); chargerColis(); } catch (e) { ko(e); }
+    });
+  } catch (e) { ko(e); }
+}
+async function chargerBord() {
+  try {
+    const d = await App.api('/api/dashboard');
+    const carte = (v, l) => '<div class="stat"><b>' + App.esc(v) + '</b>' + App.esc(l) + '</div>';
+    $('stats').innerHTML = carte(d.totalColis, 'colis au total') + carte(d.tauxLivraisonPourcent + ' %', 'taux de livraison') + carte(App.fcfa(d.chiffreAffairesFcfa), "chiffre d'affaires") +
+      carte(d.reclamationsEnCours, 'réclamations en cours') + carte(d.delaiMoyenLivraisonHeures + ' h', 'délai moyen de livraison') + carte(d.totalClients, 'clients') +
+      Object.entries(d.colisParStatut).map(([k, v]) => carte(v, k.replace('_', ' ').toLowerCase())).join('');
+    const par = Object.entries(d.delaiMoyenParDestinationHeures);
+    $('delais').textContent = par.length ? par.map(([v, h]) => v + ' : ' + h + ' h').join('  •  ') : 'Pas encore de colis livré.';
+  } catch (e) { ko(e); }
+}
+$('fDem').onchange = chargerDemandes; $('btnQ').onclick = chargerColis;
+chargerDemandes();
+</script>
+</body>
+</html>

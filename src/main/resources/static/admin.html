@@ -1,0 +1,257 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Supervision — Suivicolis</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>🛡️ Supervision (administrateur)</h1>
+  <div class="liens"><span id="nomUtilisateur"></span><a href="agent.html">Demandes et colis</a><a href="index.html">Accueil</a><button id="quitter">Déconnexion</button></div></header>
+<main class="container">
+  <div class="onglets">
+    <button data-o="colis" class="actif">Qui envoie quoi</button>
+    <button data-o="livreurs">Livreurs</button>
+    <button data-o="carte">Carte globale</button>
+    <button data-o="journal">Journal des actions</button>
+    <button data-o="personnel">Personnel (livreurs, agents)</button>
+    <button data-o="agences">Agences</button>
+  </div>
+  <div id="msg" class="msg"></div>
+
+  <section id="o-colis" class="card">
+    <div class="stats" id="stats"></div>
+    <div class="ligne" style="margin:14px 0">
+      <input id="q" placeholder="Filtrer (nom, ville, n° de suivi, livreur…)">
+      <select id="fStat" style="width:auto"><option value="">Tous les statuts</option><option>ENREGISTRE</option><option>EN_TRANSIT</option><option>ARRIVE</option><option>LIVRE</option></select>
+    </div>
+    <div class="table-wrap"><table id="tColis"></table></div>
+  </section>
+
+  <section id="o-livreurs" class="card cache">
+    <h2>Activité des livreurs</h2>
+    <div class="table-wrap"><table id="tLivreurs"></table></div>
+  </section>
+
+  <section id="o-carte" class="card cache">
+    <h2>Livreurs et agences</h2>
+    <p class="petit">Les livreurs qui ont envoyé leur position apparaissent sur la carte (mise à jour toutes les 10 secondes).</p>
+    <div id="carteGlobale" class="carte grande"></div>
+  </section>
+
+  <section id="o-personnel" class="card cache">
+    <h2>Enregistrer un membre du personnel</h2>
+    <p class="petit">Créez le compte d'un livreur, d'un agent ou d'un administrateur. Communiquez-lui ensuite son identifiant et son mot de passe : il pourra se connecter immédiatement.</p>
+    <form id="fPersonnel" class="grille">
+      <div><label>Rôle</label><select id="pRole"><option value="LIVREUR">Livreur</option><option value="AGENT">Agent</option><option value="ADMIN">Administrateur</option></select></div>
+      <div><label>Prénom</label><input id="pPrenom" required maxlength="60"></div>
+      <div><label>Nom</label><input id="pNom" required maxlength="60"></div>
+      <div><label>Téléphone <span id="telObligatoire" class="petit">(obligatoire pour un livreur)</span></label><input id="pTel" placeholder="077 00 00 00"></div>
+      <div id="blocLivreur"><label>Matricule (facultatif, généré sinon)</label><input id="pMatricule" maxlength="20" placeholder="LIV-003"></div>
+      <div id="blocAgence"><label>Agence de rattachement</label><select id="pAgence"><option value="">— aucune —</option></select></div>
+      <div><label>Nom d'utilisateur</label><input id="pUser" required minlength="3" maxlength="30" autocomplete="off"></div>
+      <div><label>Mot de passe (8 caractères minimum)</label>
+        <div class="ligne"><input id="pMdp" required minlength="8" maxlength="60" autocomplete="off"><button type="button" class="sec" id="genMdp">Générer</button></div></div>
+      <div class="large"><button>Enregistrer</button></div>
+      <div id="msgPersonnel" class="msg large"></div>
+    </form>
+    <h2 style="margin-top:22px">Personnel enregistré</h2>
+    <div class="table-wrap"><table id="tPersonnel"></table></div>
+  </section>
+
+  <section id="o-agences" class="card cache">
+    <h2>Agences</h2>
+    <p class="petit">La position sert aux cartes et au calcul des distances. Les cases « accès » déterminent les modes de transport proposés : route, bateau (port), avion (aéroport).</p>
+    <div class="table-wrap"><table id="tAgences"></table></div>
+    <h3 id="titreAgence" style="margin-top:18px">Ajouter une agence</h3>
+    <form id="fAgence" class="grille">
+      <div><label>Code</label><input id="aCode" required maxlength="10"></div>
+      <div><label>Nom</label><input id="aNom" required maxlength="100"></div>
+      <div><label>Ville</label><input id="aVille" required maxlength="80"></div>
+      <div><label>Accès</label>
+        <label style="color:inherit"><input type="checkbox" id="aRoutier" checked style="width:auto"> Route</label>
+        <label style="color:inherit"><input type="checkbox" id="aPort" style="width:auto"> Port (bateau)</label>
+        <label style="color:inherit"><input type="checkbox" id="aAero" checked style="width:auto"> Aéroport (avion)</label></div>
+      <div class="large"><label>Position de l'agence : cliquez sur la carte</label><div id="carteAgence" class="carte"></div>
+        <div class="ligne" style="margin-top:8px"><input id="aLat" placeholder="Latitude" readonly><input id="aLng" placeholder="Longitude" readonly>
+          <button type="button" class="sec" id="aGps">📍 Ma position actuelle</button></div></div>
+      <div class="large ligne"><button id="btnAgence">Enregistrer l'agence</button><button type="button" class="sec" id="annulerAgence">Nouvelle agence</button></div>
+      <div id="msgAgence" class="msg large"></div>
+    </form>
+  </section>
+
+  <section id="o-journal" class="card cache">
+    <h2>Journal des actions</h2>
+    <div class="table-wrap"><table id="tJournal"></table></div>
+  </section>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="assets/app.js"></script>
+<script>
+App.exiger(['ADMIN']);
+const $ = id => document.getElementById(id);
+$('quitter').onclick = App.deconnecter;
+let donnees = null, carte = null, couche = null, agences = [], ongletActif = 'colis';
+
+document.querySelectorAll('.onglets button').forEach(b => b.onclick = () => {
+  ongletActif = b.dataset.o;
+  document.querySelectorAll('.onglets button').forEach(x => x.classList.toggle('actif', x === b));
+  ['colis', 'livreurs', 'carte', 'journal', 'personnel', 'agences'].forEach(o => $('o-' + o).classList.toggle('cache', o !== ongletActif));
+  if (ongletActif === 'carte') { initCarte(); setTimeout(() => carte.invalidateSize(), 50); majCarte(); }
+  if (ongletActif === 'journal') chargerJournal();
+  if (ongletActif === 'personnel') chargerPersonnel();
+  if (ongletActif === 'agences') { chargerAgences(); setTimeout(() => selAgence.map.invalidateSize(), 50); }
+});
+
+async function charger() {
+  try {
+    donnees = await App.api('/api/admin/supervision');
+    $('msg').className = 'msg';
+    rendreColis(); rendreLivreurs(); if (ongletActif === 'carte') majCarte();
+  } catch (e) { App.erreur($('msg'), e); }
+}
+function rendreColis() {
+  const q = $('q').value.trim().toLowerCase(), st = $('fStat').value;
+  const tous = donnees.colis;
+  const liste = tous.filter(c => (!st || c.statut === st) && (!q || JSON.stringify(c).toLowerCase().includes(q)));
+  const carteStat = (v, l) => '<div class="stat"><b>' + v + '</b>' + l + '</div>';
+  $('stats').innerHTML = carteStat(tous.length, 'colis') + carteStat(tous.filter(c => c.statut !== 'LIVRE').length, 'en cours') +
+    carteStat(tous.filter(c => c.statut === 'LIVRE').length, 'livrés') +
+    carteStat(tous.filter(c => c.statut !== 'LIVRE' && !c.livreur).length, 'sans livreur') +
+    carteStat(tous.filter(c => c.statut !== 'LIVRE' && c.incident).length, 'avec imprévu');
+  $('tColis').innerHTML = '<tr><th>N° de suivi</th><th>Expéditeur</th><th>Destinataire</th><th>Trajet</th><th>Livreur</th><th>Statut</th><th>Montant</th><th>Date</th><th></th></tr>' +
+    (liste.length ? liste.map(c => '<tr><td>' + App.esc(c.numeroSuivi) + '</td><td>' + App.esc(c.expediteur) + '</td><td>' + App.esc(c.destinataire) + '</td><td>' +
+      App.esc(c.trajet) + '<div class="petit">' + App.mode(c.modeTransport) + '</div></td><td>' + (c.livreur ? App.esc(c.livreur) : '<span class="petit">non affecté</span>') +
+      '</td><td>' + App.badge(c.statut) + (c.incident ? '<div class="petit">⚠️ ' + App.esc(c.incident) + ' (+' + c.retardMinutes + ' min)</div>' : '') +
+      '</td><td>' + App.fcfa(c.montant) + '</td><td>' + App.date(c.dateEnregistrement) + '</td><td><a class="btn sec" href="suivi.html?numero=' + encodeURIComponent(c.numeroSuivi) + '">Carte</a></td></tr>').join('')
+      : '<tr><td colspan="9">Aucun colis.</td></tr>');
+}
+function rendreLivreurs() {
+  $('tLivreurs').innerHTML = '<tr><th>Matricule</th><th>Livreur</th><th>Agence</th><th>Colis en cours</th><th>Livrés</th><th>Dernière position</th></tr>' +
+    donnees.livreurs.map(l => '<tr><td>' + App.esc(l.matricule) + '</td><td>' + App.esc(l.nom) + '</td><td>' + App.esc(l.agence || '') + '</td><td>' +
+      (l.colisEnCours.length ? l.colisEnCours.map(n => '<a href="suivi.html?numero=' + encodeURIComponent(n) + '">' + App.esc(n) + '</a>').join('<br>') : '<span class="petit">aucun</span>') +
+      '</td><td>' + l.colisLivres + '</td><td>' + (l.positionMiseAJour ? App.date(l.positionMiseAJour) : '<span class="petit">jamais</span>') + '</td></tr>').join('');
+}
+function initCarte() {
+  if (carte) return;
+  carte = App.carte('carteGlobale', App.CENTRE, 7);
+  couche = L.layerGroup().addTo(carte);
+  App.api('/api/agences').then(a => { agences = a; majCarte(); }).catch(() => {});
+}
+function majCarte() {
+  if (!carte || !donnees) return;
+  couche.clearLayers();
+  const pts = [];
+  agences.filter(a => a.latitude !== null && a.longitude !== null).forEach(a => {
+    L.marker([a.latitude, a.longitude], { icon: App.icone('🏢') }).bindTooltip(a.nom).addTo(couche); pts.push([a.latitude, a.longitude]);
+  });
+  donnees.livreurs.filter(l => l.latitude !== null && l.longitude !== null).forEach(l => {
+    L.marker([l.latitude, l.longitude], { icon: App.icone('🛵') })
+      .bindTooltip(l.matricule + ' ' + l.nom + ' — ' + (l.colisEnCours.length ? l.colisEnCours.join(', ') : 'aucun colis en cours')).addTo(couche);
+    pts.push([l.latitude, l.longitude]);
+  });
+  if (pts.length && !carte._ajuste) { carte.fitBounds(pts, { padding: [40, 40] }); carte._ajuste = true; }
+}
+async function chargerJournal() {
+  try {
+    const r = await App.api('/api/journal?taille=60');
+    $('tJournal').innerHTML = '<tr><th>Date</th><th>Utilisateur</th><th>Action</th><th>Détails</th></tr>' +
+      r.contenu.map(j => '<tr><td>' + App.date(j.dateHeure) + '</td><td>' + App.esc(j.utilisateur) + '</td><td>' + App.esc(j.action) + '</td><td>' + App.esc(j.details || '') + '</td></tr>').join('');
+  } catch (e) { App.erreur($('msg'), e); }
+}
+// ---------- Personnel ----------
+const ok = (el, t) => App.succes(el, t);
+function mdpAleatoire() {
+  const c = 'ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnpqrstuvwxyz23456789', a = new Uint32Array(10);
+  crypto.getRandomValues(a);
+  return Array.from(a, x => c[x % c.length]).join('') + '@1';
+}
+function majFormulairePersonnel() {
+  const liv = $('pRole').value === 'LIVREUR';
+  $('blocLivreur').classList.toggle('cache', !liv); $('blocAgence').classList.toggle('cache', !liv);
+  $('telObligatoire').classList.toggle('cache', !liv); $('pTel').required = liv;
+}
+$('pRole').onchange = majFormulairePersonnel; majFormulairePersonnel();
+$('genMdp').onclick = () => { $('pMdp').value = mdpAleatoire(); };
+async function remplirAgencesPersonnel() {
+  try {
+    const a = await App.api('/api/agences');
+    $('pAgence').innerHTML = '<option value="">— aucune —</option>' + a.map(x => '<option value="' + x.id + '">' + App.esc(x.ville) + ' — ' + App.esc(x.nom) + '</option>').join('');
+  } catch (e) { /* liste facultative */ }
+}
+async function chargerPersonnel() {
+  remplirAgencesPersonnel();
+  try {
+    const r = await App.api('/api/admin/personnel');
+    $('tPersonnel').innerHTML = '<tr><th>Nom</th><th>Rôle</th><th>Identifiant</th><th>Matricule</th><th>Téléphone</th><th>Agence</th><th>Compte</th><th>Actions</th></tr>' +
+      r.map(p => '<tr><td>' + App.esc(p.nomComplet) + '</td><td>' + App.esc(p.role) + '</td><td>' + App.esc(p.username) + '</td><td>' + App.esc(p.matricule || '') + '</td><td>' +
+        App.esc(p.telephone || '') + '</td><td>' + App.esc(p.agence || '') + '</td><td>' + (p.actif ? 'Actif' : '<b>Désactivé</b>') + '</td><td class="ligne">' +
+        '<button class="sec" data-act="' + p.id + '" data-v="' + (!p.actif) + '">' + (p.actif ? 'Désactiver' : 'Réactiver') + '</button>' +
+        '<button class="sec" data-mdp="' + p.id + '">Nouveau mot de passe</button></td></tr>').join('');
+    document.querySelectorAll('[data-act]').forEach(b => b.onclick = async () => {
+      try { await App.api('/api/utilisateurs/' + b.dataset.act + '/actif', { method: 'PATCH', body: { actif: b.dataset.v === 'true' } }); chargerPersonnel(); }
+      catch (e) { App.erreur($('msgPersonnel'), e); }
+    });
+    document.querySelectorAll('[data-mdp]').forEach(b => b.onclick = async () => {
+      const m = prompt('Nouveau mot de passe (8 caractères minimum) :', mdpAleatoire()); if (!m) return;
+      try { await App.api('/api/utilisateurs/' + b.dataset.mdp + '/mot-de-passe', { method: 'PATCH', body: { motDePasse: m } });
+        ok($('msgPersonnel'), 'Mot de passe modifié. Nouveau mot de passe à transmettre : ' + m); } catch (e) { App.erreur($('msgPersonnel'), e); }
+    });
+  } catch (e) { App.erreur($('msgPersonnel'), e); }
+}
+$('fPersonnel').addEventListener('submit', async e => {
+  e.preventDefault();
+  const v = id => $(id).value.trim();
+  try {
+    const r = await App.api('/api/admin/personnel', { method: 'POST', body: {
+      username: v('pUser'), motDePasse: $('pMdp').value, nom: v('pNom'), prenom: v('pPrenom'), role: $('pRole').value,
+      telephone: v('pTel') || null, matricule: v('pMatricule') || null, agenceId: $('pAgence').value ? +$('pAgence').value : null } });
+    ok($('msgPersonnel'), 'Compte créé : identifiant « ' + r.username + ' », mot de passe « ' + $('pMdp').value + ' »' + (r.matricule ? ' — matricule ' + r.matricule : '') + '. Transmettez-les à la personne.');
+    $('fPersonnel').reset(); majFormulairePersonnel(); chargerPersonnel(); charger();
+  } catch (err) { App.erreur($('msgPersonnel'), err); }
+});
+
+// ---------- Agences ----------
+const selAgence = App.selecteur('carteAgence', 'aLat', 'aLng');
+let agenceEdition = null, listeAgences = [];
+$('aGps').onclick = () => selAgence.positionActuelle($('msgAgence'));
+function nouvelleAgence() {
+  agenceEdition = null; $('fAgence').reset(); $('aRoutier').checked = true; $('aAero').checked = true; $('aPort').checked = false;
+  $('aLat').value = ''; $('aLng').value = ''; $('titreAgence').textContent = 'Ajouter une agence';
+}
+$('annulerAgence').onclick = nouvelleAgence;
+async function chargerAgences() {
+  try {
+    listeAgences = await App.api('/api/agences');
+    $('tAgences').innerHTML = '<tr><th>Code</th><th>Agence</th><th>Ville</th><th>Position</th><th>Accès</th><th></th></tr>' +
+      listeAgences.map((a, i) => '<tr><td>' + App.esc(a.code) + '</td><td>' + App.esc(a.nom) + '</td><td>' + App.esc(a.ville) + '</td><td>' +
+        (a.latitude !== null && a.longitude !== null ? a.latitude.toFixed(4) + ' ; ' + a.longitude.toFixed(4) : '<b>à renseigner</b>') + '</td><td>' +
+        (a.routier ? '🚚 ' : '') + (a.portuaire ? '⛴️ ' : '') + (a.aeroport ? '✈️' : '') + '</td><td><button class="sec" data-edit="' + i + '">Modifier</button></td></tr>').join('');
+    document.querySelectorAll('[data-edit]').forEach(b => b.onclick = () => {
+      const a = listeAgences[+b.dataset.edit];
+      agenceEdition = a.id; $('titreAgence').textContent = 'Modifier l\'agence ' + a.code;
+      $('aCode').value = a.code; $('aNom').value = a.nom; $('aVille').value = a.ville;
+      $('aRoutier').checked = !!a.routier; $('aPort').checked = !!a.portuaire; $('aAero').checked = !!a.aeroport;
+      if (a.latitude !== null && a.longitude !== null) selAgence.poser(a.latitude, a.longitude, true);
+      $('fAgence').scrollIntoView({ behavior: 'smooth' });
+    });
+  } catch (e) { App.erreur($('msgAgence'), e); }
+}
+$('fAgence').addEventListener('submit', async e => {
+  e.preventDefault();
+  const corps = { code: $('aCode').value.trim(), nom: $('aNom').value.trim(), ville: $('aVille').value.trim(),
+    routier: $('aRoutier').checked, portuaire: $('aPort').checked, aeroport: $('aAero').checked,
+    latitude: $('aLat').value ? parseFloat($('aLat').value) : null, longitude: $('aLng').value ? parseFloat($('aLng').value) : null };
+  try {
+    await App.api(agenceEdition ? '/api/agences/' + agenceEdition : '/api/agences', { method: agenceEdition ? 'PUT' : 'POST', body: corps });
+    ok($('msgAgence'), 'Agence enregistrée.'); nouvelleAgence(); chargerAgences();
+  } catch (err) { App.erreur($('msgAgence'), err); }
+});
+
+$('q').addEventListener('input', () => donnees && rendreColis());
+$('fStat').onchange = () => donnees && rendreColis();
+charger(); setInterval(charger, 10000);
+</script>
+</body>
+</html>

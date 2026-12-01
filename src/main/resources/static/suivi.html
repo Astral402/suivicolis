@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suivi d'un colis — Suivicolis</title>
+  <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>📦 Suivi de colis en direct</h1><div class="liens"><a href="index.html">Accueil</a></div></header>
+<main class="container">
+  <section class="card">
+    <form id="f" class="ligne">
+      <input id="numero" placeholder="Numéro de suivi (ex. GAB20261125-ABC123)" required>
+      <button>Suivre</button>
+    </form>
+    <div id="msg" class="msg"></div>
+  </section>
+
+  <section class="card cache" id="resume">
+    <div class="ligne" style="justify-content:space-between">
+      <div><b id="num"></b> <span id="statut"></span><div id="message" class="petit"></div></div>
+      <div style="text-align:right"><div class="eta" id="eta">—</div><div class="petit" id="arrivee"></div></div>
+    </div>
+    <div class="ligne petit" style="margin-top:8px"><span id="transport"></span><span id="distance"></span><span id="maj"></span></div>
+    <div class="petit" id="itineraireInfo"></div>
+    <div id="alerte" class="alerte cache"></div>
+  </section>
+
+  <div id="carte" class="carte grande"></div>
+
+  <section class="card cache" id="blocHisto" style="margin-top:16px">
+    <h3>Historique</h3>
+    <div class="table-wrap"><table id="histo"></table></div>
+  </section>
+  <p class="petit">Le mode de transport dépend du trajet : bateau ou avion pour les villes que la route ne dessert pas, route ou avion pour les villes éloignées, scooter en ville. Le dernier kilomètre se fait toujours en scooter. Distances à vol d'oiseau ; l'heure d'arrivée est une estimation. La carte se met à jour toutes les 5 secondes.</p>
+</main>
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<script src="assets/app.js"></script>
+<script>
+const map = App.carte('carte');
+let mO = null, mA = null, mD = null, mV = null, tracePrevu = null, traceActuel = null, traceRoute = null, premier = true, minuteur = null, numero = null;
+let derniereRoute = { cle: null, t: 0, res: null };
+const $ = id => document.getElementById(id);
+
+function poser(marqueur, point, emoji, texte) {
+  if (!point) { if (marqueur) { map.removeLayer(marqueur); } return null; }
+  const ll = [point.latitude, point.longitude];
+  if (marqueur) { marqueur.setLatLng(ll); }
+  else { marqueur = L.marker(ll, { icon: App.icone(emoji) }).addTo(map); }
+  marqueur.bindTooltip(texte || point.libelle);
+  return marqueur;
+}
+function effacer(couche) { if (couche) map.removeLayer(couche); return null; }
+
+/** Etapes routieres (route, scooter) : itineraire reel calcule par OSRM, comme dans l'application mobile. */
+async function majRoute(p) {
+  const routier = p.vehicule === 'SCOOTER' || p.vehicule === 'ROUTE';
+  const depart = p.livreur || (p.statut === 'ARRIVE' && p.agenceArrivee ? p.agenceArrivee : p.agence);
+  if (!routier || !p.cible || !depart || p.statut === 'LIVRE') { traceRoute = effacer(traceRoute); $('itineraireInfo').textContent = ''; return; }
+  const cle = [depart.latitude, depart.longitude, p.cible.latitude, p.cible.longitude].map(x => x.toFixed(4)).join(',');
+  if (cle !== derniereRoute.cle && Date.now() - derniereRoute.t > 8000) {
+    derniereRoute = { cle, t: Date.now(), res: await App.itineraire(depart, p.cible) };
+  }
+  const r = derniereRoute.res;
+  traceRoute = effacer(traceRoute);
+  if (!r) { $('itineraireInfo').textContent = ''; return; }
+  if (traceActuel) traceActuel = effacer(traceActuel);
+  traceRoute = L.polyline(r.coords, { color: '#1d4ed8', weight: 5 }).addTo(map);
+  $('itineraireInfo').textContent = 'Itinéraire par la route : ' + r.distanceKm.toFixed(1) + ' km — environ ' + App.duree(Math.round(r.dureeMin)) + ' (service OSRM)';
+  $('distance').textContent = 'Distance restante : ' + r.distanceKm.toFixed(1) + ' km';
+  $('eta').textContent = 'Arrivée dans ' + App.duree(Math.round(r.dureeMin) + (p.retardMinutes || 0));
+  $('arrivee').textContent = 'vers ' + new Date(Date.now() + (Math.round(r.dureeMin) + (p.retardMinutes || 0)) * 60000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+}
+
+function afficher(p, h) {
+  $('resume').classList.remove('cache'); $('blocHisto').classList.remove('cache');
+  $('num').textContent = p.numeroSuivi;
+  $('statut').innerHTML = App.badge(p.statut) + ' ' + App.esc(p.statutLibelle);
+  $('message').textContent = p.message;
+  if (p.statut === 'LIVRE') { $('eta').textContent = 'Livré ✅'; $('arrivee').textContent = ''; }
+  else if (p.etaMinutes !== null) {
+    $('eta').textContent = 'Arrivée dans ' + App.duree(p.etaMinutes);
+    $('arrivee').textContent = 'vers ' + new Date(Date.now() + p.etaMinutes * 60000).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' });
+  } else { $('eta').textContent = '—'; $('arrivee').textContent = 'Position non disponible'; }
+  $('transport').textContent = 'Transport : ' + App.mode(p.mode) + (p.statut !== 'LIVRE' && p.vehicule !== p.mode ? ' • étape en cours : ' + App.mode(p.vehicule) : '');
+  $('distance').textContent = p.distanceRestanteKm !== null && p.statut !== 'LIVRE' ? 'Distance restante : ' + p.distanceRestanteKm.toFixed(1) + ' km' : '';
+  $('maj').textContent = p.livreur && p.livreur.misAJour ? 'Position mise à jour à ' + App.date(p.livreur.misAJour) : '';
+  const al = $('alerte');
+  if (p.incident && p.statut !== 'LIVRE') {
+    al.classList.remove('cache');
+    al.textContent = '⚠️ Imprévu : ' + p.incident + (p.retardMinutes ? ' — retard estimé : ' + p.retardMinutes + ' min' : '');
+  } else { al.classList.add('cache'); }
+
+  mO = poser(mO, p.agence, '🏢');
+  mA = poser(mA, p.agenceArrivee, '🏬');
+  mD = poser(mD, p.destination, '📍');
+  const modeVehicule = App.MODES[p.vehicule] ? App.MODES[p.vehicule].emoji : '🚚';
+  mV = poser(mV, p.livreur, modeVehicule, p.vehiculeLibelle);
+
+  tracePrevu = effacer(tracePrevu); traceActuel = effacer(traceActuel);
+  const pts = [p.agence, p.agenceArrivee, p.destination].filter(Boolean).map(x => [x.latitude, x.longitude]);
+  if (pts.length > 1 && p.statut !== 'LIVRE') tracePrevu = L.polyline(pts, { color: '#9ca3af', dashArray: '8 8', weight: 3 }).addTo(map);
+  if (p.livreur && p.cible && p.statut !== 'LIVRE') {
+    traceActuel = L.polyline([[p.livreur.latitude, p.livreur.longitude], [p.cible.latitude, p.cible.longitude]],
+      { color: '#1d4ed8', weight: 4 }).addTo(map);
+  }
+  if (premier) {
+    if (pts.length > 1) map.fitBounds(pts, { padding: [40, 40] }); else if (pts.length === 1) map.setView(pts[0], 14);
+    premier = false;
+  }
+  majRoute(p);
+  $('histo').innerHTML = '<tr><th>Date</th><th>Statut</th><th>Lieu</th><th>Détail</th></tr>' +
+    h.historique.slice().reverse().map(e => '<tr><td>' + App.date(e.dateHeure) + '</td><td>' + App.esc(e.statutLibelle) +
+      '</td><td>' + App.esc(e.lieu || '') + '</td><td>' + App.esc(e.commentaire || '') + '</td></tr>').join('');
+}
+async function rafraichir() {
+  try {
+    const n = encodeURIComponent(numero);
+    const [p, h] = await Promise.all([App.api('/api/public/suivi/' + n + '/position'), App.api('/api/public/suivi/' + n)]);
+    $('msg').className = 'msg';
+    afficher(p, h);
+    if (p.statut === 'LIVRE' && minuteur) { clearInterval(minuteur); minuteur = null; }
+  } catch (e) {
+    App.erreur($('msg'), e);
+    if (minuteur) { clearInterval(minuteur); minuteur = null; }
+  }
+}
+function demarrer(n) {
+  numero = n.trim().toUpperCase(); premier = true;
+  $('numero').value = numero;
+  if (minuteur) clearInterval(minuteur);
+  rafraichir();
+  minuteur = setInterval(rafraichir, 5000);
+}
+$('f').addEventListener('submit', e => { e.preventDefault(); history.replaceState(null, '', '?numero=' + encodeURIComponent($('numero').value.trim())); demarrer($('numero').value); });
+const param = new URLSearchParams(location.search).get('numero');
+if (param) demarrer(param);
+</script>
+</body>
+</html>

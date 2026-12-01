@@ -1,0 +1,74 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Suivicolis — Suivi de colis et de livraison</title>
+  <link rel="stylesheet" href="assets/app.css">
+</head>
+<body>
+<header><h1>📦 Suivicolis</h1><span>Suivi de colis et de livraison — Gabon</span></header>
+<main class="container">
+  <section class="card">
+    <h2>Suivre un colis</h2>
+    <form id="fSuivi" class="ligne">
+      <input id="numero" placeholder="Numéro de suivi (ex. GAB20261125-ABC123)" required>
+      <button>Suivre sur la carte</button>
+    </form>
+  </section>
+
+  <section class="card" id="blocConnecte" style="display:none">
+    <h2>Vous êtes connecté</h2>
+    <p id="bonjour"></p>
+    <div class="ligne"><a class="btn" id="continuer" href="#">Continuer</a><button class="sec" id="quitter">Se déconnecter</button></div>
+  </section>
+
+  <section class="card" id="blocLogin">
+    <h2>Connexion</h2>
+    <form id="fLogin" class="grille">
+      <div><label for="username">Nom d'utilisateur</label><input id="username" required autocomplete="username"></div>
+      <div><label for="mdp">Mot de passe</label><input id="mdp" type="password" required autocomplete="current-password"></div>
+      <div class="large"><button>Se connecter</button></div>
+    </form>
+    <div id="msg" class="msg"></div>
+    <p>Pas encore de compte ? <a href="inscription.html">Créer un compte client</a></p>
+  </section>
+
+  <section class="card">
+    <h3>Comptes de démonstration</h3>
+    <div class="table-wrap"><table>
+      <tr><th>Rôle</th><th>Identifiant</th><th>Mot de passe</th></tr>
+      <tr><td>Client</td><td>client1</td><td>Client@2026</td></tr>
+      <tr><td>Agent</td><td>agent1</td><td>Agent@2026</td></tr>
+      <tr><td>Livreur</td><td>livreur1</td><td>Livreur@2026</td></tr>
+      <tr><td>Administrateur</td><td>admin</td><td>Admin@2026</td></tr>
+    </table></div>
+  </section>
+</main>
+<script src="assets/app.js"></script>
+<script>
+const PAGES = { CLIENT: 'client.html', AGENT: 'agent.html', ADMIN: 'admin.html', LIVREUR: 'livreur.html' };
+document.getElementById('fSuivi').addEventListener('submit', e => {
+  e.preventDefault();
+  location.href = 'suivi.html?numero=' + encodeURIComponent(document.getElementById('numero').value.trim());
+});
+const u = App.user();
+if (App.token() && u) {
+  document.getElementById('blocConnecte').style.display = 'block';
+  document.getElementById('blocLogin').style.display = 'none';
+  document.getElementById('bonjour').textContent = 'Bonjour ' + u.nomComplet + ' (' + u.role + ').';
+  document.getElementById('continuer').href = PAGES[u.role];
+  document.getElementById('quitter').onclick = App.deconnecter;
+}
+document.getElementById('fLogin').addEventListener('submit', async e => {
+  e.preventDefault();
+  const msg = document.getElementById('msg');
+  try {
+    const rep = await App.api('/api/auth/login', { method: 'POST', sansRedirection: true,
+      body: { username: document.getElementById('username').value.trim(), motDePasse: document.getElementById('mdp').value } });
+    App.sauver(rep);
+    location.href = PAGES[rep.role];
+  } catch (err) { App.erreur(msg, err); }
+});
+</script>
+</body>
+</html>
